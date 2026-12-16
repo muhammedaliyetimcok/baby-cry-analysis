@@ -1,0 +1,10 @@
+.git
+.venv
+venv
+__pycache__
+dataset
+models
+*.h5
+classes.npy
+split_manifest.json
+test_metrics.json

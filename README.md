@@ -6,8 +6,8 @@ This project was developed as part of a graduation project at Bilecik Şeyh Edeb
 
 ## ✨ Features
 
-- **Cry detection**: Determines whether an audio recording contains crying (99.92% accuracy)
-- **Reason prediction**: When crying is detected, predicts the likely reason (62.35% accuracy — a strong result considering random guessing would be ~11% in this 9-class problem)
+- **Cry detection**: Determines whether an audio recording contains crying
+- **Reason prediction**: Estimates the likely reason for detected crying from the supported classes
 - **Web interface**: Upload a `.wav` file from your browser and get instant results
 - **REST API**: Programmatic access via `POST /analyze`
 - **Docker support**: Spin up the service with a single command
@@ -22,7 +22,7 @@ This project was developed as part of a graduation project at Bilecik Şeyh Edeb
    - **reason_output**: What is the likely reason for crying? (softmax, 9 classes)
 4. Results are returned as JSON and visualized with bar charts in the web interface
 
-The dataset consists of approximately 1000 audio recordings, with the `noise` class augmented using Gaussian Noise addition and Time Shifting techniques (see `veri_artir.py`). Classes:
+The dataset consists of approximately 1000 audio recordings, with optional Gaussian noise and time-shift augmentation of the training recordings in the `noise` class. Classes:
 `hungry`, `bellypain`, `tired`, `cold_hot`, `discomfort`, `burping`, `laugh`, `silence`, `noise`.
 
 > **Note:** The ordering above is for readability only. The actual class order written to `classes.npy` when `ses_isleme.py` runs is determined **alphabetically** by `sklearn.LabelEncoder` (`bellypain, burping, cold_hot, discomfort, hungry, laugh, noise, silence, tired`). This order is never hardcoded anywhere in the code — `app.py`, `test_et.py`, and `canli_test.py` always read the contents of `classes.npy` to map labels — but if you plan to manually interpret the model's raw output (`reason_pred`), you'll need to know this alphabetical order.
@@ -33,7 +33,8 @@ The dataset consists of approximately 1000 audio recordings, with the `noise` cl
 .
 ├── app.py                 # Flask web service (main application)
 ├── ses_isleme.py           # Data preprocessing + model training
-├── veri_artir.py           # Data augmentation script
+├── veri_artir.py           # Audio augmentation functions
+├── audio_data.py          # Recording validation and data partitioning
 ├── canli_test.py           # Live microphone testing (local use)
 ├── test_et.py               # Test a single .wav file from the command line
 ├── templates/
@@ -42,6 +43,7 @@ The dataset consists of approximately 1000 audio recordings, with the `noise` cl
 ├── requirements.txt
 ├── Dockerfile
 ├── docker-compose.yml
+├── tests/                 # Regression tests
 └── LICENSE
 ```
 
@@ -118,37 +120,36 @@ The model is not included in the repo (it requires a large dataset). To retrain 
    └── noise/*.wav
    ```
 
-2. (Optional) To augment the `noise` class:
-
-   ```bash
-   export DATASET_PATH=/path/to/dataset
-   python veri_artir.py
-   ```
-
-3. Train the model:
+2. Train the model from original recordings (`.wav` or `.ogg`):
 
    ```bash
    export DATASET_PATH=/path/to/dataset
    python ses_isleme.py
    ```
 
-   This produces `bebek_uyku_modeli.h5` and `classes.npy` files.
-   Copy these files into the `models/` folder to start the web service.
+   This produces `bebek_uyku_modeli.h5`, `classes.npy`, `split_manifest.json` and `test_metrics.json`. Copy the model and classes into `models/` to start the web service. Exact duplicate recordings are removed before splitting; previously generated `*_aug_noise.wav` and `*_aug_shift.wav` files are excluded. Training-only noise augmentation is enabled by default (`AUGMENT_NOISE=0` disables it). At least three distinct recordings per class are required. Keep the original recordings, not only their augmented copies. If several recordings come from the same infant or recording session, curate the dataset to avoid overlap between partitions; exact-file deduplication cannot establish infant independence.
 
-## 📊 Results
+## Results
 
-| Task | Accuracy |
-|-------|----------|
-| Cry detection (`cry_output_accuracy`) | 99.92% |
-| Cry reason prediction (`reason_output_accuracy`) | 62.35% |
+The original graduation project reported 99.92% binary cry-detection accuracy and 62.35% nine-class accuracy using an 80/20 split. The same holdout was used for validation during training, and augmented variants could overlap between partitions. These historical figures are not independently validated test results.
 
-The model was trained for 30 epochs with an 80% training / 20% test data split.
+The revised training pipeline uses separate training, validation and held-out test partitions (approximately 70/15/15 per class), with augmentation restricted to training. It reports accuracy, per-class precision, recall, F1, macro averages and confusion matrices for both outputs. Revised results are pending retraining on the original dataset; no new accuracy claim is made.
+
+## Tests
+
+With the project dependencies installed:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+The regression suite uses synthetic recordings and mocked inference to check partitioning, response handling and the web interface without downloading YAMNet or requiring the private training data.
 
 ## ⚠️ Notes and Limitations
 
-- `canli_test.py` requires microphone access and therefore does not run inside a Docker container; it can only be used on a local machine. The web service (`app.py`) performs the same analysis via file upload. Before running this script, you'll need to separately install the `sounddevice` package, which is not included in `requirements.txt`: `pip install sounddevice`
+- `canli_test.py` requires microphone access and therefore does not run inside a Docker container; it can only be used on a local machine. The web service (`app.py`) performs the same analysis via file upload. Uploads are limited to 32 MB and 120 seconds. The `/health` endpoint indicates process liveness, not model readiness. Before running this script, you'll need to separately install the `sounddevice` package, which is not included in `requirements.txt`: `pip install sounddevice`
   (on macOS/Linux, the PortAudio system library may also be required).
-- This system is not intended for direct medical diagnosis; it is a preliminary assessment tool that provides decision support for parents.
+- This is a research prototype, not a medical device. Predictions are uncalibrated estimates and cannot establish why an infant is crying; they must not be used to delay appropriate care.
 
 ## 🔮 Future Plans
 
