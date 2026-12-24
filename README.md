@@ -1,184 +1,126 @@
-# 🍼 Smart Baby Sleep Management — AI-Powered Baby Cry Analysis System
+# Smart Baby Sleep Management
 
-A decision-support system that analyzes baby audio recordings to predict **whether the baby is crying** and the likely **reason for crying** (hunger, belly pain, tiredness, discomfort, etc.), based on YAMNet-based feature extraction and a multi-task AI model trained with TensorFlow.
+An audio classification project developed for a Management Information Systems graduation project at Bilecik Şeyh Edebali University. It uses YAMNet embeddings and a two-output TensorFlow/Keras model to classify infant audio. A Flask web interface and API accept audio uploads; a separate script supports local microphone testing.
 
-This project was developed as part of a graduation project at Bilecik Şeyh Edebali University, Faculty of Economics and Administrative Sciences, Department of Management Information Systems.
+This is a research prototype, not a medical device. The model cannot determine the actual cause of an infant's crying or replace appropriate care.
 
-## ✨ Features
+## Model
 
-- **Cry detection**: Determines whether an audio recording contains crying
-- **Reason prediction**: Reports a model class only when both output heads agree that crying was detected; otherwise the reason is left undetermined
-- **Web interface**: Upload a `.wav` file from your browser and get instant results
-- **REST API**: Programmatic access via `POST /analyze`
-- **Docker support**: Spin up the service with a single command
-- **Live microphone test**: Real-time testing with a microphone on your local machine (`canli_test.py`)
+Audio is converted to 16 kHz mono with Librosa. YAMNet extracts embeddings, which are averaged into a 1024-dimensional vector and passed to two classifier heads:
 
-## 🧠 How It Works
+- `cry_output`: binary cry detection (sigmoid).
+- `reason_output`: nine-class classification (softmax).
 
-1. The audio file is converted to 16 kHz mono format (Librosa)
-2. A 1024-dimensional embedding (feature vector) is extracted using the pretrained **YAMNet** model
-3. This embedding is fed into a two-output (multi-task) TensorFlow/Keras model:
-   - **cry_output**: Is there crying? (sigmoid, binary classification)
-   - **reason_output**: What is the likely reason for crying? (softmax, 9 classes)
-4. Results are returned as JSON and visualized with bar charts in the web interface
+The original dataset contains approximately 1,000 recordings across the following classes: `hungry`, `bellypain`, `tired`, `cold_hot`, `discomfort`, `burping`, `laugh`, `silence`, `noise`. Labels are encoded alphabetically by scikit-learn and saved in `classes.npy`; inference uses that file to interpret model outputs.
 
-The dataset consists of approximately 1000 audio recordings, with optional Gaussian noise and time-shift augmentation of the training recordings in the `noise` class. Classes:
-`hungry`, `bellypain`, `tired`, `cold_hot`, `discomfort`, `burping`, `laugh`, `silence`, `noise`.
+## Setup
 
-> **Note:** The ordering above is for readability only. The actual class order written to `classes.npy` when `ses_isleme.py` runs is determined **alphabetically** by `sklearn.LabelEncoder` (`bellypain, burping, cold_hot, discomfort, hungry, laugh, noise, silence, tired`). This order is never hardcoded anywhere in the code — `app.py`, `test_et.py`, and `canli_test.py` always read the contents of `classes.npy` to map labels — but if you plan to manually interpret the model's raw output (`reason_pred`), you'll need to know this alphabetical order.
+The trained weights and class labels are not included. The web interface starts without them, but analysis returns HTTP 503 until they are present.
 
-## 📁 Project Structure
+### Docker
 
-```
-.
-├── app.py                 # Flask web service (main application)
-├── ses_isleme.py           # Data preprocessing + model training
-├── veri_artir.py           # Audio augmentation functions
-├── audio_data.py          # Recording validation and data partitioning
-├── canli_test.py           # Live microphone testing (local use)
-├── test_et.py               # Test a single .wav file from the command line
-├── templates/
-│   └── index.html          # Web interface
-├── models/                 # Trained model files go here (not included in the repo)
-├── requirements.txt
-├── Dockerfile
-├── docker-compose.yml
-├── tests/                 # Regression tests
-└── LICENSE
+Place `bebek_uyku_modeli.h5` and `classes.npy` in `models/`, or first train the model using the steps below.
+
+```bash
+docker compose up --build
 ```
 
-## 🚀 Setup and Running
+Open [http://localhost:8000](http://localhost:8000). The host port is configured in `docker-compose.yml`.
 
-The model and class files are required for inference. The browser interface can start without them, but analysis returns HTTP 503 until both are available.
+### Local Python
 
-### Option 1 — Docker (recommended)
-
-1. Place the trained model files in the `models/` folder:
-   - `models/bebek_uyku_modeli.h5`
-   - `models/classes.npy`
-
-   (These files are generated by running `ses_isleme.py`, see [Model Training](#-model-training).)
-
-2. Start the container:
-
-   ```bash
-   docker compose up --build
-   ```
-
-3. Open in your browser: [http://localhost:8000](http://localhost:8000)
-
-   The port can be changed via the `ports: "8000:5000"` line in `docker-compose.yml`
-   (the left side is the externally accessible port).
-
-### Option 2 — Local Python environment
+Create and activate a Python 3.11 virtual environment (on Windows, use `venv\Scripts\activate`).
 
 ```bash
 python3.11 -m venv venv
-source venv/bin/activate    # Windows: venv\Scripts\activate
+source venv/bin/activate
 pip install -r requirements.txt
+```
 
-# Place the model files in the project root (or specify a path via MODEL_YOLU / SINIF_YOLU)
+Place the trained files in the project root, or set the environment variables `MODEL_YOLU` and `SINIF_YOLU` to their paths.
+
+```bash
 python app.py
 ```
 
-## 🔌 API
+Open [http://localhost:5000](http://localhost:5000). Compressed audio formats may also require FFmpeg on the host.
+
+## API
 
 | Endpoint | Description |
-|----------|-------------|
-| `GET /` | Web interface (upload audio file) |
-| `POST /analyze` | Send a `.wav` file as form-data in the `file` field, returns a JSON result |
-| `GET /health` | Health check |
+| --- | --- |
+| GET / | Audio upload form |
+| POST /analyze | Multipart audio upload using the `file` field |
+| GET /health | Process liveness (not model readiness) |
 
-Supported upload extensions: `.wav`, `.ogg`, `.flac`, `.mp3`, `.m4a`, `.aiff`, `.aif`. Decoding compressed formats can require FFmpeg on the host when running locally.
+Supported extensions: `.wav`, `.ogg`, `.flac`, `.mp3`, `.m4a`, `.aiff`, `.aif`. Uploads are limited to a 32 MB request and 120 seconds of audio.
 
-Example `/analyze` response (illustrative and abbreviated):
-
-```json
-{
-  "is_crying": true,
-  "crying_probability": 0.9996,
-  "top_reason": "bellypain",
-  "probabilities": [
-    { "label": "bellypain", "probability": 0.4598 },
-    { "label": "tired", "probability": 0.2946 }
-  ]
-}
+```bash
+curl -F "file=@sample.wav" http://localhost:8000/analyze
 ```
 
-`probabilities` normally contains all nine scores. `top_reason` is `null` when no crying is detected or the two output heads disagree (for example, a high cry score alongside a top `silence` class). The scores are not calibrated diagnostic probabilities.
+The JSON response contains `is_crying`, `crying_probability`, `top_reason`, and all nine class scores in `probabilities`. A high crying score alone does not justify a reason prediction: `top_reason` is null unless the binary head detects crying and the highest scoring class belongs to the cry classes. Scores are uncalibrated estimates.
 
-## 🏋️ Model Training
+## Training
 
-The model is not included in the repo (it requires a large dataset). To retrain it with your own dataset:
+Arrange original recordings (`.wav` or `.ogg`) into class directories beneath `dataset/`:
 
-1. Prepare your dataset in the following folder structure:
+```
+dataset/
+├── hungry/
+├── bellypain/
+├── tired/
+├── cold_hot/
+├── discomfort/
+├── burping/
+├── laugh/
+├── silence/
+└── noise/
+```
 
-   ```
-   dataset/
-   ├── hungry/*.wav
-   ├── bellypain/*.wav
-   ├── tired/*.wav
-   ├── cold_hot/*.wav
-   ├── discomfort/*.wav
-   ├── burping/*.wav
-   ├── laugh/*.wav
-   ├── silence/*.wav
-   └── noise/*.wav
-   ```
+```bash
+export DATASET_PATH=./dataset
+python ses_isleme.py
+```
 
-2. Train the model from original recordings (`.wav` or `.ogg`):
+Training creates `bebek_uyku_modeli.h5`, `classes.npy`, `split_manifest.json` and `test_metrics.json`. Copy the first two files to `models/` for Docker.
 
-   ```bash
-   export DATASET_PATH=/path/to/dataset
-   python ses_isleme.py
-   ```
-
-   This produces `bebek_uyku_modeli.h5`, `classes.npy`, `split_manifest.json` and `test_metrics.json`. Copy the model and classes into `models/` to start the web service. Exact duplicate recordings are removed before splitting; previously generated `*_aug_noise.wav` and `*_aug_shift.wav` files are excluded. Training-only noise augmentation is enabled by default (`AUGMENT_NOISE=0` disables it). At least three distinct recordings per class are required. Keep the original recordings, not only their augmented copies. If several recordings come from the same infant or recording session, curate the dataset to avoid overlap between partitions; exact-file deduplication cannot establish infant independence.
+Recordings are split into training, validation and test sets (approximately 70/15/15 per class). Exact duplicates and legacy augmented files with `_aug_noise` or `_aug_shift` suffixes are excluded. At least three distinct recordings per class are needed. Noise and time-shift augmentation are applied only to the training recordings in the noise class; disable them with `AUGMENT_NOISE=0`. Recordings from the same infant or session should be kept in a single partition by curating the input data, since exact-file deduplication alone cannot establish infant independence.
 
 ## Results
 
-The original graduation project reported 99.92% binary cry-detection accuracy and 62.35% nine-class accuracy using an 80/20 split. The same holdout was used for validation during training, and augmented variants could overlap between partitions. These historical figures are not independently validated test results.
+The original graduation project reported 99.92% binary cry-detection accuracy and 62.35% nine-class accuracy using an 80/20 split. That holdout also served as validation during training, and augmented variants could overlap between partitions, so these figures are not independent test scores.
 
-The revised training pipeline uses separate training, validation and held-out test partitions (approximately 70/15/15 per class), with augmentation restricted to training. It reports accuracy, per-class precision, recall, F1, macro averages and confusion matrices for both outputs. Revised results are pending retraining on the original dataset; no new accuracy claim is made.
+The revised pipeline reports accuracy, per-class precision, recall, F1, macro averages and confusion matrices for a separate test set. New results require retraining on the original dataset; they have not yet been measured.
 
-## Tests
+## Local testing
 
-With the project dependencies installed:
+Run `python test_et.py` and enter an audio file path for command-line analysis. Live microphone testing requires `pip install sounddevice` (and, on some systems, PortAudio). Run `python canli_test.py` locally rather than inside Docker.
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-The regression suite checks partitioning, actual WAV decoding and upload validation, the web interface, response handling, and TensorFlow model construction, training, serialization and API inference with stubbed YAMNet embeddings. Its synthetic fixtures exercise software behavior only; no real YAMNet download, private training data or previously trained weights are required. The suite does not validate clinical or classification accuracy.
+The regression suite covers recording splits, WAV decoding, upload validation, API responses, model construction, training and serialization, and inference using stubbed YAMNet embeddings. Synthetic fixtures test software behavior; they do not establish classification accuracy.
 
-## ⚠️ Notes and Limitations
+## Files
 
-- `canli_test.py` requires microphone access and therefore does not run inside a Docker container; it can only be used on a local machine. The web service (`app.py`) performs the same analysis via file upload. Uploads are limited to 32 MB and 120 seconds. The `/health` endpoint indicates process liveness, not model readiness. Before running this script, you'll need to separately install the `sounddevice` package, which is not included in `requirements.txt`: `pip install sounddevice`
-  (on macOS/Linux, the PortAudio system library may also be required).
-- This is a research prototype, not a medical device. Predictions are uncalibrated estimates and cannot establish why an infant is crying; they must not be used to delay appropriate care.
+| File | Purpose |
+| --- | --- |
+| `app.py` | Flask service and inference |
+| `ses_isleme.py` | Model training and evaluation |
+| `audio_data.py` | Recording validation and partitioning |
+| `veri_artir.py` | Audio augmentation |
+| `canli_test.py`, `test_et.py` | Local analysis scripts |
+| `templates/index.html` | Browser interface |
+| `tests/` | Regression tests |
 
-## 🔮 Future Plans
+Future work includes mobile integration, smart baby monitors, notifications, data storage and sleep reports. These features are not implemented.
 
-- Mobile app integration
-- IoT device support (smart baby monitors)
-- Real-time notification system
-- Cloud-based data storage
-- Sleep tracking and daily care reports
+## Project team
 
-## 🛠️ Technologies Used
+Batuhan Göçmen and Muhammed Ali Yetimçok  
+Advisor: Asst. Prof. Dr. Hüseyin Parmaksız  
+Bilecik Şeyh Edebali University, Faculty of Economics and Administrative Sciences, Department of Management Information Systems (2026)
 
-- **Python**, **TensorFlow** / **TensorFlow Hub** (YAMNet)
-- **Librosa** (audio processing)
-- **Flask** + **Gunicorn** (web service)
-- **Docker** / **Docker Compose**
-
-## 👥 Developers
-
-- Batuhan Göçmen
-- Muhammed Ali Yetimçok
-
-**Advisor:** Asst. Prof. Dr. Hüseyin Parmaksız
-Bilecik Şeyh Edebali University — Faculty of Economics and Administrative Sciences
-Department of Management Information Systems, 2026
-
-Bu proje [MIT Lisansı](LICENSE) ile lisanslanmıştır.
+[MIT License](LICENSE)
