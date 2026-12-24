@@ -7,7 +7,7 @@ This project was developed as part of a graduation project at Bilecik Şeyh Edeb
 ## ✨ Features
 
 - **Cry detection**: Determines whether an audio recording contains crying
-- **Reason prediction**: Estimates the likely reason for detected crying from the supported classes
+- **Reason prediction**: Reports a model class only when both output heads agree that crying was detected; otherwise the reason is left undetermined
 - **Web interface**: Upload a `.wav` file from your browser and get instant results
 - **REST API**: Programmatic access via `POST /analyze`
 - **Docker support**: Spin up the service with a single command
@@ -49,6 +49,8 @@ The dataset consists of approximately 1000 audio recordings, with optional Gauss
 
 ## 🚀 Setup and Running
 
+The model and class files are required for inference. The browser interface can start without them, but analysis returns HTTP 503 until both are available.
+
 ### Option 1 — Docker (recommended)
 
 1. Place the trained model files in the `models/` folder:
@@ -71,7 +73,7 @@ The dataset consists of approximately 1000 audio recordings, with optional Gauss
 ### Option 2 — Local Python environment
 
 ```bash
-python -m venv venv
+python3.11 -m venv venv
 source venv/bin/activate    # Windows: venv\Scripts\activate
 pip install -r requirements.txt
 
@@ -87,7 +89,9 @@ python app.py
 | `POST /analyze` | Send a `.wav` file as form-data in the `file` field, returns a JSON result |
 | `GET /health` | Health check |
 
-Example `/analyze` response:
+Supported upload extensions: `.wav`, `.ogg`, `.flac`, `.mp3`, `.m4a`, `.aiff`, `.aif`. Decoding compressed formats can require FFmpeg on the host when running locally.
+
+Example `/analyze` response (illustrative and abbreviated):
 
 ```json
 {
@@ -100,6 +104,8 @@ Example `/analyze` response:
   ]
 }
 ```
+
+`probabilities` normally contains all nine scores. `top_reason` is `null` when no crying is detected or the two output heads disagree (for example, a high cry score alongside a top `silence` class). The scores are not calibrated diagnostic probabilities.
 
 ## 🏋️ Model Training
 
@@ -143,7 +149,7 @@ With the project dependencies installed:
 python -m unittest discover -s tests -v
 ```
 
-The regression suite uses synthetic recordings and mocked inference to check partitioning, response handling and the web interface without downloading YAMNet or requiring the private training data.
+The regression suite checks partitioning, actual WAV decoding and upload validation, the web interface, response handling, and TensorFlow model construction, training, serialization and API inference with stubbed YAMNet embeddings. Its synthetic fixtures exercise software behavior only; no real YAMNet download, private training data or previously trained weights are required. The suite does not validate clinical or classification accuracy.
 
 ## ⚠️ Notes and Limitations
 

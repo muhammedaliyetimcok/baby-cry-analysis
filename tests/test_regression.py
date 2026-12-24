@@ -1,13 +1,14 @@
 import io
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 
 import app as service
-from audio_data import ALL_CLASSES, recordings, split_recordings
+from audio_data import ALL_CLASSES, load_audio, recordings, split_recordings
 from veri_artir import augment_noise
 
 
@@ -45,6 +46,22 @@ class DataTests(unittest.TestCase):
             self.assertEqual(a.shape, data.shape)
             self.assertTrue(np.all(np.abs(a) <= 1))
 
+    def test_decode_wav_and_duration_limit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "sample.wav"
+            with wave.open(str(path), "wb") as audio:
+                audio.setnchannels(2)
+                audio.setsampwidth(2)
+                audio.setframerate(8000)
+                audio.writeframes(b"\x00\x00\x00\x00" * 10000)
+            decoded = load_audio(path)
+            self.assertEqual(decoded.shape, (20000,))
+            self.assertEqual(decoded.dtype, np.float32)
+            self.assertTrue(np.isfinite(decoded).all())
+            np.testing.assert_array_equal(decoded, np.zeros(20000, dtype=np.float32))
+            with self.assertRaisesRegex(ValueError, "exceeds"):
+                load_audio(path, max_seconds=1)
+
 
 class ApiTests(unittest.TestCase):
     def setUp(self):
@@ -69,6 +86,57 @@ class ApiTests(unittest.TestCase):
         scores = np.zeros((1, len(self.labels)))
         scores[0, self.labels.index("hungry")] = 1
         self.assertIsNone(service.summarize_predictions([[0.2]], scores, self.labels)["top_reason"])
+
+    def test_conflicting_model_outputs_do_not_invent_a_reason(self):
+        scores = np.zeros((1, len(self.labels)))
+        scores[0, self.labels.index("silence")] = 0.95
+        scores[0, self.labels.index("hungry")] = 0.05
+        result = service.summarize_predictions([[0.9]], scores, self.labels)
+        self.assertTrue(result["is_crying"])
+        self.assertIsNone(result["top_reason"])
+        self.assertEqual(result["probabilities"][0]["label"], "silence")
+
+    def test_invalid_probability_distributions(self):
+        scores = np.zeros((1, len(self.labels)))
+        scores[0, 0] = 1
+        for score in (-0.1, 1.1, np.nan, np.inf):
+            with self.subTest(score=score), self.assertRaises(ValueError):
+                service.summarize_predictions([[score]], scores, self.labels)
+        invalid_scores = [
+            np.full_like(scores, 0.5),
+            np.full_like(scores, np.nan),
+            np.array([[-0.1, 1.1, *([0] * (len(self.labels) - 2))]]),
+        ]
+        for invalid in invalid_scores:
+            with self.subTest(scores=invalid), self.assertRaises(ValueError):
+                service.summarize_predictions([[0.9]], invalid, self.labels)
+
+    def test_actual_decoder_rejects_corrupt_upload(self):
+        with patch.object(service, "analyze_waveform") as infer:
+            response = self.upload("invalid.wav")
+        self.assertEqual(response.status_code, 400)
+        infer.assert_not_called()
+
+    def test_invalid_waveform_does_not_attempt_model_load(self):
+        with patch.object(service, "modeli_yukle") as load_model:
+            for invalid in ([], [[1, 2]], [float("nan")]):
+                with self.subTest(audio=invalid), self.assertRaises(service.InvalidAudio):
+                    service.analyze_waveform(invalid)
+        load_model.assert_not_called()
+
+    def test_valid_upload_decodes_before_inference(self):
+        payload = io.BytesIO()
+        with wave.open(payload, "wb") as audio:
+            audio.setnchannels(1)
+            audio.setsampwidth(2)
+            audio.setframerate(16000)
+            audio.writeframes(b"\x00\x00" * 16000)
+        payload.seek(0)
+        with patch.object(service, "analyze_waveform", return_value=self.result) as infer:
+            response = self.client.post("/analyze", data={"file": (payload, "sample.wav")})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, self.result)
+        np.testing.assert_array_equal(infer.call_args.args[0], np.zeros(16000, dtype=np.float32))
 
     def test_success_and_cleanup(self):
         paths = []
@@ -105,6 +173,52 @@ class ApiTests(unittest.TestCase):
             response = self.upload()
         self.assertEqual(response.status_code, 413)
         self.assertIn("error", response.json)
+
+
+class ModelTests(unittest.TestCase):
+    def test_train_save_load_and_analyze_with_stubbed_embeddings(self):
+        import tensorflow as tf
+        import tensorflow_hub as hub
+
+        from ses_isleme import build_model, evaluate
+
+        tf.keras.utils.set_random_seed(42)
+        labels = np.array(sorted(ALL_CLASSES))
+        model = build_model(len(labels))
+        features = np.zeros((2, 1024), dtype=np.float32)
+        targets = {
+            "cry_output": np.array([0, 1], dtype=np.int32),
+            "reason_output": np.array([labels.tolist().index("silence"), labels.tolist().index("hungry")], dtype=np.int32),
+        }
+        model.train_on_batch(features, targets)
+        metrics = evaluate(model, features, targets, labels)
+        self.assertEqual(len(metrics["cry_output"]["confusion_matrix"]), 2)
+        self.assertEqual(len(metrics["reason_output"]["confusion_matrix"]), len(labels))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            model_path = Path(tmp) / "model.h5"
+            labels_path = Path(tmp) / "classes.npy"
+            model.save(model_path)
+            np.save(labels_path, labels)
+            def fake_yamnet(_):
+                return None, tf.zeros((2, 1024)), None
+            payload = io.BytesIO()
+            with wave.open(payload, "wb") as audio:
+                audio.setnchannels(1)
+                audio.setsampwidth(2)
+                audio.setframerate(16000)
+                audio.writeframes(b"\x00\x00" * 16000)
+            payload.seek(0)
+            with patch.multiple(
+                service, MODEL_YOLU=str(model_path), SINIF_YOLU=str(labels_path),
+                model=None, classes=None, yamnet_model=None,
+            ), patch.object(hub, "load", return_value=fake_yamnet):
+                response = service.app.test_client().post(
+                    "/analyze", data={"file": (payload, "sample.wav")}
+                )
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual({item["label"] for item in response.json["probabilities"]}, set(labels))
+            self.assertAlmostEqual(sum(item["probability"] for item in response.json["probabilities"]), 1.0, places=5)
 
 
 if __name__ == "__main__":

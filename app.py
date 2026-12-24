@@ -47,19 +47,24 @@ def modeli_yukle():
 
 
 def summarize_predictions(cry_pred, reason_pred, labels):
-    cry = np.asarray(cry_pred)
-    reason = np.asarray(reason_pred)
+    cry = np.asarray(cry_pred, dtype=float)
+    reason = np.asarray(reason_pred, dtype=float)
     if cry.shape != (1, 1) or reason.shape != (1, len(labels)):
         raise ValueError("Unexpected model output shape")
     if not np.isfinite(cry).all() or not np.isfinite(reason).all():
         raise ValueError("Invalid model output")
+    if np.any((cry < 0) | (cry > 1)) or np.any((reason < 0) | (reason > 1)):
+        raise ValueError("Model scores outside the probability range")
+    if not np.isclose(reason.sum(), 1.0, rtol=0, atol=1e-5):
+        raise ValueError("Invalid class probability distribution")
     crying_probability = float(cry[0, 0])
     is_crying = crying_probability > 0.5
     probabilities = sorted(
         ({"label": str(label), "probability": float(score)} for label, score in zip(labels, reason[0])),
         key=lambda item: item["probability"], reverse=True,
     )
-    top_reason = next((item["label"] for item in probabilities if item["label"] in CRY_CLASSES), None) if is_crying else None
+    top_label = probabilities[0]["label"]
+    top_reason = top_label if is_crying and top_label in CRY_CLASSES else None
     return {
         "is_crying": bool(is_crying),
         "crying_probability": crying_probability,
@@ -69,17 +74,18 @@ def summarize_predictions(cry_pred, reason_pred, labels):
 
 
 def analyze_waveform(audio):
-    modeli_yukle()
-    import tensorflow as tf
-
     audio = np.asarray(audio, dtype=np.float32)
     if audio.ndim != 1 or not audio.size or not np.isfinite(audio).all():
         raise InvalidAudio("Geçersiz ses verisi.")
+    modeli_yukle()
+    import tensorflow as tf
     _, embeddings, _ = yamnet_model(tf.convert_to_tensor(audio, dtype=tf.float32))
     if not embeddings.shape[0]:
         raise InvalidAudio("Ses dosyasından özellik çıkarılamadı.")
-    vector = tf.reduce_mean(embeddings, axis=0).numpy()[None, :]
-    cry, reason = model.predict(vector, verbose=0)
+    vector = tf.reduce_mean(embeddings, axis=0).numpy()
+    if vector.shape != (1024,) or not np.isfinite(vector).all():
+        raise ValueError("Invalid embeddings")
+    cry, reason = model.predict(vector[None, :], verbose=0)
     return summarize_predictions(cry, reason, classes)
 
 
