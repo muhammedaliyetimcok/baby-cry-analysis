@@ -1,6 +1,5 @@
 FROM python:3.11-slim
 
-# librosa/soundfile için sistem bağımlılıkları
 RUN apt-get update && apt-get install -y --no-install-recommends \
     libsndfile1 \
     ffmpeg \
