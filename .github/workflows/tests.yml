@@ -8,11 +8,15 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TF_NUM_INTRAOP_THREADS: 2
+      TF_NUM_INTEROP_THREADS: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.11'
-      - run: pip install flask==3.0.3 numpy==1.26.4
+      - run: pip install -r requirements.txt
       - run: python -m compileall -q app.py audio_data.py ses_isleme.py veri_artir.py test_et.py canli_test.py tests
       - run: python -m unittest discover -s tests -v

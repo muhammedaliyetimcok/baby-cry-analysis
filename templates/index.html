@@ -43,7 +43,7 @@ form.addEventListener('submit', async (event) => {
         const result = await response.json();
         if (!response.ok) throw new Error(result.error || 'Analiz başarısız.');
         status.textContent = 'Ağlama olasılığı: %' + (result.crying_probability * 100).toFixed(2);
-        reason.textContent = result.top_reason ? 'Tahmini neden: ' + result.top_reason : 'Ağlama nedeni belirlenemedi.';
+        reason.textContent = result.top_reason ? 'Modelin tahmini: ' + result.top_reason : (result.is_crying ? 'Model çıktıları uyuşmadığı için neden tahmini gösterilmiyor.' : 'Model ağlama algılamadı.');
         for (const item of result.probabilities) {
             const li = document.createElement('li');
             li.textContent = item.label + ': %' + (item.probability * 100).toFixed(2);
